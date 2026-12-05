@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"crypto/rand"
+	"errors"
 	"log/slog"
 	"math/big"
 	"slices"
@@ -34,11 +35,31 @@ func generateSecurePassword() string {
 }
 
 func (u *User) searchUser() (*users.GetUserByLoginOrEmailOK, error) {
-	result, err := Instance.api.Users.GetUserByLoginOrEmail(u.Login)
-	if err != nil {
-		return nil, err
+	searchUserLog := slog.With(slog.String("package", "grafana.users"))
+	ErrUserNotFound := errors.New("could not find Grafana user")
+
+	searchBy := map[string]string{
+		"login": u.Login,
+		"email": u.Email,
 	}
-	return result, nil
+
+	for key, val := range searchBy {
+		searchUserLogDetails := searchUserLog.With(
+			slog.Group("search",
+				slog.String("by", key),
+				slog.String("value", val),
+			),
+		)
+		result, err := Instance.api.Users.GetUserByLoginOrEmail(val)
+		if err == nil {
+			searchUserLogDetails.Debug("found Grafana user")
+			return result, nil
+		}
+		searchUserLogDetails.Debug(ErrUserNotFound.Error(),
+			slog.String("reason", err.Error()),
+		)
+	}
+	return nil, ErrUserNotFound
 }
 
 func (u *User) doesUserExist() bool {
@@ -93,7 +114,7 @@ func (t *Teams) ProcessUsers() {
 
 		for _, user := range *globalUserList {
 
-			userLog := slog.With(
+			userLog := usersLog.With(
 				slog.Group("user",
 					slog.String("login", user.Login),
 					slog.String("email", user.Email),
